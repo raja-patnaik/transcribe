@@ -143,12 +143,22 @@ async fn run_session(
         StreamKind::Mic
     };
 
+    // Stable across reconnects — Azure's diarizer uses this to correlate speaker
+    // identities with the same logical audio session. Bytes sent across all
+    // reconnects drive audioOffsetMs so the service knows where the new connection
+    // picks up in the stream.
+    let audio_session_id = Uuid::new_v4().simple().to_string();
+    let mut total_samples_sent: u64 = 0;
+
     loop {
         // One X-RequestId per connection attempt. Azure uses this to correlate
         // speech.config with all subsequent audio frames and response messages.
         let request_id = Uuid::new_v4().simple().to_string();
 
-        let connect_res = open_connection(&region, &token, &config, &request_id).await;
+        let audio_offset_ms =
+            (total_samples_sent * 1000) / (config.sample_rate_hz as u64).max(1);
+        let connect_res =
+            open_connection(&region, &token, &config, &request_id, &audio_session_id, audio_offset_ms).await;
         match connect_res {
             Ok(mut ws) => {
                 tracing::info!("azure stt connected ({:?})", stream_kind);
@@ -157,6 +167,7 @@ async fn run_session(
                 // Flush buffered audio first.
                 let mut flush_ok = true;
                 while let Some(chunk) = pending.pop_front() {
+                    let samples_in_chunk = chunk.len() as u64;
                     let msg = build_audio_message(
                         &chunk,
                         config.sample_rate_hz,
@@ -170,6 +181,7 @@ async fn run_session(
                         flush_ok = false;
                         break;
                     }
+                    total_samples_sent = total_samples_sent.saturating_add(samples_in_chunk);
                 }
                 if !flush_ok {
                     continue;
@@ -184,6 +196,7 @@ async fn run_session(
                         }
                         chunk = audio_rx.recv() => {
                             let Some(chunk) = chunk else { break CloseReason::Shutdown; };
+                            let samples_in_chunk = chunk.len() as u64;
                             let msg = build_audio_message(
                                 &chunk,
                                 config.sample_rate_hz,
@@ -196,6 +209,7 @@ async fn run_session(
                                 pending.push_back(chunk);
                                 break CloseReason::Disconnected;
                             }
+                            total_samples_sent = total_samples_sent.saturating_add(samples_in_chunk);
                         }
                         frame = ws.next() => {
                             match frame {
@@ -249,21 +263,19 @@ async fn open_connection(
     token: &str,
     config: &StreamConfig,
     request_id: &str,
+    audio_session_id: &str,
+    audio_offset_ms: u64,
 ) -> Result<WsStream, SttError> {
-    let endpoint = if config.diarization {
-        // Conversation transcription endpoint.
-        format!(
-            "wss://{region}.stt.speech.microsoft.com/speech/universal/v2?language={lang}&format=detailed&diarizationEnabled=true",
-            region = region,
-            lang = config.language,
-        )
-    } else {
-        format!(
-            "wss://{region}.stt.speech.microsoft.com/speech/universal/v2?language={lang}&format=detailed",
-            region = region,
-            lang = config.language,
-        )
-    };
+    // Diarization is driven by the `speech.context` message below, NOT a query
+    // parameter. Older Azure regions treated `diarizationEnabled=true` as a
+    // shortcut, but on the current universal/v2 service it can silently disable
+    // the Conversation-mode diarizer — so we omit it and let the context message
+    // be authoritative.
+    let endpoint = format!(
+        "wss://{region}.stt.speech.microsoft.com/speech/universal/v2?language={lang}&format=detailed",
+        region = region,
+        lang = config.language,
+    );
 
     // Build the request from the URL first so tungstenite populates the WebSocket
     // handshake headers (Upgrade, Connection, Sec-WebSocket-Key, Sec-WebSocket-Version,
@@ -308,6 +320,41 @@ async fn open_connection(
         body = cfg_json,
     );
     ws.send(Message::Text(cfg_msg))
+        .await
+        .map_err(|e| SttError::WebSocket(e.to_string()))?;
+
+    // Send speech.context. On the diarization stream this is what actually turns
+    // on speaker ID labeling — without it, Azure returns no SpeakerId field at
+    // all. See microsoft/cognitive-services-speech-sdk-js
+    // (ConversationTranscriptionServiceRecognizer.setSpeakerDiarizationJson).
+    // Conversation mode on both streams keeps the recognizer alive through the
+    // long silences typical in a meeting (Interactive mode — the service default
+    // — ends the turn after ~5s of silence, which caused the mic to stop
+    // transcribing after a pause). Diarization config only applies on the ref
+    // stream.
+    let mut phrase_detection = serde_json::json!({ "mode": "Conversation" });
+    if config.diarization {
+        phrase_detection["speakerDiarization"] = serde_json::json!({
+            "mode": "Anonymous",
+            "audioSessionId": audio_session_id,
+            "audioOffsetMs": audio_offset_ms,
+            "diarizeIntermediates": true,
+        });
+    }
+    let ctx_body = serde_json::json!({
+        "phraseDetection": phrase_detection,
+        "phraseOutput": {
+            "format": "Detailed",
+            "detailed": { "options": [] }
+        }
+    });
+    let ctx_msg = format!(
+        "Path:speech.context\r\nX-RequestId:{req}\r\nX-Timestamp:{ts}\r\nContent-Type:application/json\r\n\r\n{body}",
+        req = request_id,
+        ts = chrono::Utc::now().to_rfc3339(),
+        body = ctx_body,
+    );
+    ws.send(Message::Text(ctx_msg))
         .await
         .map_err(|e| SttError::WebSocket(e.to_string()))?;
 
@@ -403,6 +450,12 @@ async fn handle_text_frame(
         "speech.hypothesis" => {
             if let Ok(msg) = serde_json::from_str::<AzureHypothesis>(body) {
                 let speaker = resolve_speaker(&msg.speaker_id, config);
+                tracing::debug!(
+                    "azure hypothesis ({:?}) speaker_raw={:?} resolved={:?}",
+                    stream_kind,
+                    msg.speaker_id,
+                    speaker
+                );
                 let event = TranscriptEvent {
                     session_offset_ms: session_start.elapsed().as_millis() as u64,
                     speaker,
@@ -417,6 +470,11 @@ async fn handle_text_frame(
         "speech.phrase" => {
             if let Ok(msg) = serde_json::from_str::<AzurePhrase>(body) {
                 if msg.recognition_status.as_deref() != Some("Success") {
+                    tracing::info!(
+                        "azure phrase ({:?}) non-success status: {:?}",
+                        stream_kind,
+                        msg.recognition_status
+                    );
                     return;
                 }
                 let text = msg
@@ -429,6 +487,13 @@ async fn handle_text_frame(
                     .as_ref()
                     .and_then(|n| n.first().and_then(|b| b.confidence));
                 let speaker = resolve_speaker(&msg.speaker_id, config);
+                tracing::debug!(
+                    "azure phrase ({:?}) speaker_raw={:?} resolved={:?} text_len={}",
+                    stream_kind,
+                    msg.speaker_id,
+                    speaker,
+                    text.len()
+                );
                 let event = TranscriptEvent {
                     session_offset_ms: session_start.elapsed().as_millis() as u64,
                     speaker,
@@ -440,8 +505,8 @@ async fn handle_text_frame(
                 let _ = events_tx.send(event).await;
             }
         }
-        _ => {
-            // speech.startDetected, speech.endDetected, turn.start, turn.end — ignored for now.
+        other => {
+            tracing::trace!("azure ({:?}) frame: {}", stream_kind, other);
         }
     }
 }

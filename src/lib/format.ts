@@ -43,3 +43,16 @@ export function speakerColorClass(label: string): string {
   if (label === 'You') return 'text-emerald-300';
   return SPEAKER_COLORS[speakerColorIndex(label)];
 }
+
+export function speakerInitials(label: string): string {
+  const trimmed = label.trim();
+  if (!trimmed) return '?';
+  if (trimmed === 'You') return 'Y';
+  const guest = trimmed.match(/^Guest[-\s]?(\d+)$/i);
+  if (guest) return `G${guest[1]}`;
+  const words = trimmed.split(/[\s_-]+/).filter(Boolean);
+  if (words.length >= 2) {
+    return (words[0][0] + words[words.length - 1][0]).toUpperCase();
+  }
+  return trimmed.slice(0, 2).toUpperCase();
+}

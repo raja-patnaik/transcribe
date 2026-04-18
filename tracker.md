@@ -68,8 +68,12 @@ as work lands. Keep entries terse — this is a ledger, not a log.
 - ✅ Reconnect-with-buffer — up to 3s of audio held across disconnects; backoff 2s;
      shutdown oneshot breaks out of both connect and run loops
 - ⬜ End-to-end test against a real Azure subscription (needs credentials)
-- ⬜ Azure `ConversationTranscriber` mode verified on the reference stream — may
-     need endpoint swap if universal v2 doesn't expose diarization identically
+- 🟡 Azure `ConversationTranscriber` mode wired: both streams now send
+     `speech.context` with `phraseDetection.mode = "Conversation"`; ref stream
+     adds `speakerDiarization.mode = "Anonymous"` with a stable `audioSessionId`
+     and rolling `audioOffsetMs`. Query param `diarizationEnabled=true` removed
+     (silently disabled diarization on current universal/v2). Needs live-service
+     verification against real Azure credentials.
 
 ## Milestone 4 — Session lifecycle + storage
 

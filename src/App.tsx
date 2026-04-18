@@ -5,6 +5,7 @@ import { LivePage } from './pages/LivePage';
 import { HistoryPage } from './pages/HistoryPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StatusBar } from './components/StatusBar';
+import { PostRecordingSpeakerDialog } from './components/PostRecordingSpeakerDialog';
 
 import { useTauriEvent } from './hooks/useTauriEvent';
 import { useSessionStore } from './stores/session';
@@ -24,6 +25,10 @@ type Tab = 'live' | 'history' | 'settings';
 export default function App() {
   const [tab, setTab] = useState<Tab>('live');
   const [toast, setToast] = useState<string | null>(null);
+  const [namingPrompt, setNamingPrompt] = useState<{
+    sessionId: string;
+    speakers: string[];
+  } | null>(null);
 
   const setPartial = useTranscriptStore((s) => s.setPartial);
   const addFinal = useTranscriptStore((s) => s.addFinal);
@@ -83,14 +88,20 @@ export default function App() {
     setTab('live');
   });
 
-  useTauriEvent<SessionEndedEvent>('session-ended', () => {
+  useTauriEvent<SessionEndedEvent>('session-ended', (p) => {
+    const lines = useTranscriptStore.getState().lines;
+    const uniqueSpeakers = Array.from(new Set(lines.map((l) => l.speaker)));
     useSessionStore.setState({
       state: 'idle',
       sessionId: null,
       startedAt: null,
       title: null,
     });
-    setTab('history');
+    if (uniqueSpeakers.length >= 2) {
+      setNamingPrompt({ sessionId: p.session_id, speakers: uniqueSpeakers });
+    } else {
+      setTab('history');
+    }
   });
 
   useTauriEvent<SessionErrorEvent>('session-error', (p) => {
@@ -127,6 +138,14 @@ export default function App() {
           {toast}
         </div>
       )}
+      <PostRecordingSpeakerDialog
+        sessionId={namingPrompt?.sessionId ?? null}
+        speakers={namingPrompt?.speakers ?? []}
+        onClose={() => {
+          setNamingPrompt(null);
+          setTab('history');
+        }}
+      />
     </div>
   );
 }

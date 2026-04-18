@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Copy, Pencil } from 'lucide-react';
 import type { TranscriptLine as Line } from '../lib/types';
-import { formatOffset, speakerColorClass } from '../lib/format';
+import { formatOffset, speakerColorClass, speakerInitials } from '../lib/format';
 
 interface Props {
   line: Line;
@@ -27,6 +27,12 @@ export function TranscriptLine({ line, onRenameSpeaker }: Props) {
         {formatOffset(line.offsetMs)}
       </span>
       <div className="min-w-0 flex-1">
+        <span
+          className={`inline-flex items-center justify-center h-5 min-w-[1.25rem] px-1 mr-2 rounded text-[10px] font-semibold bg-neutral-800 border border-neutral-700 ${speakerColorClass(line.speaker)}`}
+          title={line.speaker}
+        >
+          {speakerInitials(line.speaker)}
+        </span>
         <span className={`text-xs font-semibold ${speakerColorClass(line.speaker)}`}>
           {line.speaker}
         </span>
