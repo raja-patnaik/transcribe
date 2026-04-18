@@ -1,0 +1,72 @@
+# --- Rust / Cargo ---
+/target/
+src-tauri/target/
+**/*.rs.bk
+*.pdb
+
+# --- Node / pnpm / Vite ---
+node_modules/
+dist/
+dist-ssr/
+.vite/
+.vite-cache/
+*.local
+
+# TypeScript incremental build info
+*.tsbuildinfo
+
+# --- Tauri ---
+# Auto-generated schemas and capabilities manifests
+src-tauri/gen/
+# Bundler side-effects on Windows
+src-tauri/WixTools/
+src-tauri/WebView2Loader.dll
+# Bundled installers land here (already under /target, but call it out)
+src-tauri/target/release/bundle/
+
+# --- Secrets / env ---
+.env
+.env.*
+!.env.example
+
+# --- Logs ---
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# --- App data written at runtime (local dev spills) ---
+debug_audio/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+Desktop.ini
+ehthumbs.db
+$RECYCLE.BIN/
+
+# --- Editors / IDEs ---
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+*.swo
+*~
+.nvim/
+.vim/
+
+# --- Test artifacts ---
+coverage/
+.nyc_output/
+
+# --- Misc ---
+*.bak
+*.tmp
