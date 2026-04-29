@@ -1,4 +1,3 @@
-import { invoke } from '@tauri-apps/api/core';
 import type {
   ExportFormat,
   LiveMetricsDto,
@@ -8,6 +7,8 @@ import type {
   SettingsPatchDto,
   TranscriptLineDto,
 } from './types';
+
+const invoke = <T>(cmd: string, args?: unknown) => window.api.invoke<T>(cmd, args);
 
 export const api = {
   startSession: (title?: string) => invoke<string>('start_session', { title }),

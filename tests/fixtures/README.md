@@ -1,8 +1,9 @@
 # Test fixtures
 
 These files drive the karaoke AEC regression test at
-`src-tauri/tests/karaoke_test.rs`. Record them once, commit them, and update
-any time the AEC configuration changes.
+`tests/integration/karaoke.test.ts` (added once the Electron AEC pipeline
+lands — see `tracker.md` Milestone 2). Record them once, commit them, and
+update any time the AEC configuration changes.
 
 ## `reference.wav`
 A 30-second 48kHz mono reference track. Anything conversational works — a

@@ -5,130 +5,140 @@ as work lands. Keep entries terse — this is a ledger, not a log.
 
 **Legend:** ✅ done · 🟡 in progress · ⬜ not started · 🚫 deferred
 
+> **Status note:** the original Tauri/Rust port (Milestones 1–6 below) shipped
+> a working storage + IPC + UI surface and a partially-built audio/AEC/STT
+> stack. This branch (`claude/convert-tauri-to-electron-nts7u`) replaces the
+> Tauri shell with Electron. Storage, settings, secrets, exports, IPC surface,
+> and the React UI are carried over and working; the audio capture, AEC, and
+> Azure STT pipeline have **not** been ported yet — they need a fresh
+> implementation under Electron (see Milestones 1–3, marked ⬜).
+
 ---
 
 ## Milestone 0 — Scaffolding
 
-- ✅ Repo docs (`CLAUDE.md`, `SPEC.md`, `README.md`, `tracker.md`)
-- ✅ Root `package.json` with Tauri CLI, React, Vite, Tailwind, Zustand, lucide-react,
-     `@tanstack/react-virtual`, global-shortcut plugin
-- ✅ Workspace `Cargo.toml` + `src-tauri/Cargo.toml` with all backend deps pinned to
-     spec versions (`tauri 2`, `cpal 0.15`, `wasapi 0.15`, `aec3`, `rubato 0.15`,
-     `tokio-tungstenite 0.23`, `rusqlite 0.31 bundled`, `keyring 2`, `tracing`, etc.)
-- ✅ `src-tauri/tauri.conf.json`, `build.rs`, `capabilities/default.json`
-- ✅ Vite + TS + Tailwind configs (`vite.config.ts`, `tsconfig.json`,
-     `tsconfig.node.json`, `postcss.config.js`, `tailwind.config.js`, `index.html`)
+- ✅ Repo docs (`CLAUDE.md`, `SPEC.md`, `README.md`, `tracker.md`) — updated
+     for Electron
+- ✅ Root `package.json` with Electron + electron-builder + better-sqlite3 +
+     vite-plugin-electron, plus React, Vite, Tailwind, Zustand, lucide-react,
+     `@tanstack/react-virtual`
+- ✅ `electron/` tree: `main.ts`, `preload.ts`, `events.ts`, `paths.ts`,
+     `dto.ts`, `tsconfig.json`, and `ipc/` (index, session, storage, settings,
+     secrets, exports)
+- ✅ `vite.config.ts` with `vite-plugin-electron/simple` wiring main + preload
+- ✅ Vite + TS + Tailwind configs
+     (`tsconfig.json`, `tsconfig.node.json`, `electron/tsconfig.json`,
+     `postcss.config.js`, `tailwind.config.js`, `index.html`)
 - ✅ `.gitignore`
-- ⬜ Real app icons (`src-tauri/icons/`) — placeholder README only; replace before
-     first signed build
+- ⬜ Real app icons — placeholder only; replace before first signed build
+- ⬜ `pnpm install` + smoke run on a real Windows box (this branch hasn't
+     been booted yet)
 
-## Milestone 1 — Audio capture skeleton
+## Milestone 1 — Audio capture skeleton (Electron)
 
-- ✅ `audio::types` — `AudioChunk`, `AudioFormat`, `StreamKind`, `ProcessedFrame`
-- ✅ `audio::capture` — cpal mic + loopback streams via `default_input_device()` /
-     `default_output_device()`, `CaptureHandles`, full `CaptureError` variants,
-     F32/I16/U16 sample format conversion, drop-count metric (warn every 50 drops)
-- ✅ `audio::capture::start_loopback_wasapi_fallback` — stub that returns
-     `LoopbackUnsupported`; implementer fills in when a tester hits cpal failure
-- ⬜ Manual verification: run app, confirm both streams show RMS activity in logs
-- ⬜ Real `wasapi` fallback (only needed if a tester hits a cpal loopback failure)
+- ⬜ Pick the capture path. Options:
+     1. Renderer-side `navigator.mediaDevices.getUserMedia({audio:true})` for
+        the mic + `getDisplayMedia({audio:true})` for system audio. Pure JS;
+        loopback support varies by Windows driver.
+     2. Native node addon (`naudiodon` / `node-portaudio`) running in main or
+        a worker thread.
+     3. Rust sidecar binary spawned by Electron (reuses the cpal/wasapi work
+        from the Tauri port).
+- ⬜ `audio/types.ts` — `AudioChunk`, `AudioFormat`, `StreamKind`,
+     `ProcessedFrame`
+- ⬜ `audio/capture.ts` — start/stop both streams, emit `capture-error` on
+     failure, drop-count metric (warn every 50 drops)
+- ⬜ Manual verification: run app, confirm both streams show RMS activity in
+     logs
 
-## Milestone 2 — AEC pipeline + resampling
+## Milestone 2 — AEC pipeline + resampling (Electron)
 
-- ✅ `audio::resample::Resampler48to16` — FftFixedInOut 480→160 chunks, returns `i16`
-- ✅ `audio::resample::ResamplerToFortyEight` — upsampler with passthrough for 48k
-     native, FftFixedInOut otherwise
-- ✅ `audio::resample::downmix_to_mono` — channel average
-- ✅ `audio::aec` — dedicated `aec-pipeline` thread, 10ms cadence, render-then-capture
-     ordering, 2ms sleep when buffers aren't full, tail-drain on stop
-- ✅ `AecMetrics` — ERLE lock, drop counters, QPC drift mutex
-- ✅ `AecConfig { enabled }` — passthrough mode wired for headphones users
-- ✅ ERLE sample every 1s; warn if < 6 dB for > 10s
-- 🟡 **AEC engine is currently a PASSTHROUGH** — the `aec3` crate's real public API
-     doesn't match what SPEC §3 described (no `VoipAec3` / `VoipAec3Config` at the
-     crate root), so the engine methods are no-ops. See `audio/aec.rs::AecEngine`.
-     The surrounding pipeline (10ms frames, resample, ERLE metric wiring) is
-     finished — dropping in a real engine only requires swapping three methods.
-- ⬜ `tests/fixtures/reference.wav` + `mixed.wav` — need to be recorded and checked in
-- 🟡 Karaoke integration test at `src-tauri/tests/karaoke_test.rs` — written but
-     `#[ignore]`d until fixtures exist
+- ⬜ Resampler (48k ↔ 16k) — likely via `AudioWorklet` + a Wasm resampler if
+     in renderer, or a native binding if in main
+- ⬜ AEC engine — WebRTC AEC3 via `@webrtc-aec3` Wasm binding or equivalent;
+     dedicated worker/thread, 10ms cadence, render-then-capture ordering
+- ⬜ ERLE metric exposed via `get_metrics`; warn if < 6 dB for > 10s
+- ⬜ `tests/fixtures/reference.wav` + `mixed.wav` — need to be recorded and
+     checked in
+- ⬜ Karaoke integration test at `tests/integration/karaoke.test.ts`
 - ⬜ ERLE ≥ 15 dB gate actually passing
 
-## Milestone 3 — Azure STT
+## Milestone 3 — Azure STT (Electron)
 
-- ✅ `stt::provider` — `SttProvider` trait, `SttStream` handle with `audio_tx`,
-     `events_rx`, `shutdown` oneshot
-- ✅ `stt::types` — `StreamConfig`, `SpeakerId { You, Guest(u32), Unknown }`,
-     `TranscriptEvent`, permissive `parse_guest` for Azure label variants
-- ✅ `stt::azure::AzureSttProvider` — token fetcher with 9-minute cache, universal
-     websocket v2 endpoint, `speech.config` JSON prefix, binary audio frames with
-     `Path:audio`/`Content-Type:audio/x-wav` header, `speech.hypothesis`
-     (partials) + `speech.phrase` (finals) parsing, diarization via
-     `diarizationEnabled=true` query param and `SpeakerId` JSON field
-- ✅ Reconnect-with-buffer — up to 3s of audio held across disconnects; backoff 2s;
-     shutdown oneshot breaks out of both connect and run loops
+- ⬜ `stt/provider.ts` — `SttProvider` interface, `SttStream` handle with
+     `audioTx`, `eventsRx`, `shutdown` signal
+- ⬜ `stt/types.ts` — `StreamConfig`, `SpeakerId`, `TranscriptEvent`,
+     permissive `parseGuest` for Azure label variants
+- ⬜ `stt/azure.ts` — `AzureSttProvider` over `ws`, token fetcher with
+     9-minute cache, universal websocket v2 endpoint, `speech.config` JSON
+     prefix, binary audio frames with `Path:audio` /
+     `Content-Type:audio/x-wav` header, `speech.hypothesis` + `speech.phrase`
+     parsing, diarization via `speech.context` JSON
+- ⬜ Reconnect-with-buffer — up to 3s of audio held across disconnects
 - ⬜ End-to-end test against a real Azure subscription (needs credentials)
-- 🟡 Azure `ConversationTranscriber` mode wired: both streams now send
-     `speech.context` with `phraseDetection.mode = "Conversation"`; ref stream
-     adds `speakerDiarization.mode = "Anonymous"` with a stable `audioSessionId`
-     and rolling `audioOffsetMs`. Query param `diarizationEnabled=true` removed
-     (silently disabled diarization on current universal/v2). Needs live-service
-     verification against real Azure credentials.
 
 ## Milestone 4 — Session lifecycle + storage
 
-- ✅ `storage::schema.sql` — sessions, transcript_lines (indexed on session_id +
-     offset_ms), speaker_renames, settings; cascade delete on transcript_lines
-- ✅ `storage::sqlite::Storage` — r2d2 pool size 4, WAL mode, `create_session`,
-     `finalize_session`, `insert_line`, `rename_speaker`, `list_sessions`,
-     `get_session`, `get_transcript`, `delete_session`; in-memory test harness
-     covers CRUD, cascade delete, speaker rename
-- ✅ `session::aggregator` — merges events by offset, per-stream partial slot,
-     committed finals sorted, 5s flush timer for retry queue, emits
-     `transcript-partial` / `transcript-final` / `transcript-speaker-rename`
-- ✅ `session::manager` — state machine (Idle/Starting/Recording/Paused/Stopping),
-     starts capture + AEC thread + two STT tasks + aggregator, teardown with 5s
-     join timeout, pause/resume via atomic flag, rename_speaker plumbing
-- ✅ All 17 Tauri commands from SPEC §7 in `commands.rs`, registered in `lib.rs`
-- ✅ `dto` module with `SessionStateDto`, `SessionSummaryDto`, `TranscriptLineDto`,
-     `SettingsDto`/`SettingsPatchDto`, `LiveMetricsDto`, `ExportFormat`
-- ⬜ End-to-end: start → stop → history → transcript detail round-trip on real hardware
-- ⬜ Speaker rename UI flow verified top-to-bottom
+- ✅ `electron/ipc/storage.ts` — `better-sqlite3` wrapper, WAL mode, foreign
+     keys ON, schema embedded as a string (matches the original SQL: sessions,
+     transcript_lines indexed on session_id+offset_ms, speaker_renames cascade
+     on session delete)
+- ✅ `electron/ipc/session.ts` — state machine
+     (`Idle`/`Starting`/`Recording`/`Paused`/`Stopping`),
+     `start`/`stop`/`pause`/`resume` plumbed through to storage and event
+     broadcast. **Audio + AEC + STT not wired yet — sessions persist but
+     produce no transcript lines.**
+- ✅ All 17 IPC handlers from SPEC §7 in `electron/ipc/index.ts`, registered
+     in main on `app.whenReady()`
+- ✅ `electron/dto.ts` mirrors `src/lib/types.ts`
+- ✅ Session aggregator — there is no separate Rust-style aggregator; the
+     STT clients (when wired) will push events directly to `broadcast()` in
+     `electron/events.ts`, which calls `webContents.send`
+- ⬜ End-to-end: start → stop → history → transcript detail round-trip on real
+     hardware (blocked on Milestones 1–3)
+- 🟡 Speaker rename UI flow — frontend wired, backend persists; round-trip
+     untested without real transcripts
 
 ## Milestone 5 — Polished frontend
 
-- ✅ Three zustand stores — `session`, `transcript`, `settings`
-- ✅ `useTauriEvent` hook — listen/unlisten with cancellation safety
-- ✅ Three pages — `LivePage`, `HistoryPage`, `SettingsPage`; left-nav in `App.tsx`
-- ✅ `TranscriptView` — `@tanstack/react-virtual` list with auto-scroll-to-bottom
-     that pauses when user scrolls up and resumes when they return to bottom
-- ✅ `TranscriptLine` — speaker color (stable hash), mono timestamp, copy + rename
-     on hover, muted look for partials
-- ✅ `RecordButton` — idle / recording (pulsing ring, square stop) / paused, live
-     elapsed timer, separate pause toggle
-- ✅ `StatusBar` — mic/ref STT connection dots, VU bars, dev-mode-only ERLE + drops
-- ✅ `SpeakerRenameDialog` — modal with Enter/Esc shortcuts, updates local state
-     and calls backend
-- ✅ `SessionList` — rows with export + delete icons on hover
-- ✅ Event wiring in `App.tsx` — partial/final/rename/started/ended/error/capture-error
+- ✅ Three zustand stores — `session`, `transcript`, `settings` (unchanged
+     from Tauri version)
+- ✅ `useAppEvent` hook — replaces `useTauriEvent`; subscribes via
+     `window.api.on(...)`
+- ✅ Three pages — `LivePage`, `HistoryPage`, `SettingsPage`; left-nav in
+     `App.tsx`
+- ✅ `TranscriptView` — virtualized list with auto-scroll-to-bottom that
+     pauses when user scrolls up
+- ✅ `TranscriptLine` — speaker color, copy + rename hover actions, muted
+     look for partials
+- ✅ `RecordButton` — idle / recording / paused states, live elapsed timer,
+     separate pause toggle
+- ✅ `StatusBar` — STT connection dots, VU bars, dev-mode-only ERLE + drops
+- ✅ `SpeakerRenameDialog`, `PostRecordingSpeakerDialog`, `SessionList`
+- ✅ Event wiring in `App.tsx` — partial/final/rename/started/ended/error/
+     capture-error
 - ⬜ Partial-update debouncer (200ms per stream) — currently unthrottled
 - ⬜ Light theme — dark-only right now (Tailwind `darkMode: 'class'` ready)
 
 ## Milestone 6 — Release hardening
 
-- ✅ `secrets` — Windows Credential Manager via `keyring` at
-     `com.yourorg.meeting-transcribe/azure`, `has_azure_credentials` helper
-- ✅ `telemetry` — `tracing-subscriber` with daily rolling file in
-     `%APPDATA%\MeetingTranscribe\logs\app.log`, JSON in prod, pretty stderr in debug
-- ✅ Microphone permission check + request commands (Windows stub returns true;
-     registry-based consent check marked SPEC-TODO for v1.1)
+- ✅ `electron/ipc/secrets.ts` — Electron `safeStorage` (DPAPI on Windows)
+     for Azure key + region, encrypted blob in the user's config dir
+- ⬜ Telemetry — `pino` or `electron-log` daily-rolling file in
+     `app.getPath('logs')`; not wired yet
+- 🟡 Microphone permission check — `systemPreferences.getMediaAccessStatus`
+     wired through `check_microphone_permission` /
+     `request_microphone_permission`. macOS gets `askForMediaAccess`; Windows
+     returns the registry-backed status string.
 - ✅ Export formats implemented: `txt`, `md`, `json`, `srt`, `vtt`; output to
-     `%APPDATA%\MeetingTranscribe\exports\`
-- ✅ `docs/qa-checklist.md` — full manual test matrix drafted
-- ⬜ Authenticode code signing (`signtool.exe` in `afterBundleCommand`)
-- ⬜ Tauri auto-updater wired to release manifest
+     `app.getPath('appData')/MeetingTranscribe/exports/`
+- ✅ `docs/qa-checklist.md` — drafted for the Tauri build; needs a once-over
+     for Electron-specific cases (DPAPI / better-sqlite3 rebuilds)
+- ⬜ Authenticode code signing (electron-builder `signtoolOptions`)
+- ⬜ electron-updater wired to a release feed
 - ⬜ Manual QA checklist completed once
-- ⬜ Installer size < 20 MB verified
+- ⬜ Installer size verified (Electron baselines around 80 MB, well above
+     the original < 20 MB target — note this in any release plan)
 - ⬜ 2-hour sustained recording smoke test
 - ⬜ Crash recovery — partial sessions marked as crashed on relaunch
 
@@ -136,20 +146,22 @@ as work lands. Keep entries terse — this is a ledger, not a log.
 
 ## Known open questions
 
-- `aec3` crate integration. The published crate's API differs from SPEC §3; the
-  dep is currently **removed** from `Cargo.toml` and `audio/aec.rs::AecEngine` is
-  a passthrough. Re-add the dep and replace the three engine methods to wire up
-  real echo cancellation.
-- `CaptureHandles` has `unsafe impl Send + Sync` so it can live inside the
-  Tauri-managed `AppState`. cpal marks `Stream` as `!Send` for cross-platform
-  safety; on Windows + WASAPI it's fine to drop from another thread. If we ever
-  port off Windows, revisit.
-- Target Azure region default — left blank; user sets on first run.
-- Snowflake sync schema — feature-flagged off in `Cargo.toml` (`snowflake-sync`);
-  not wired in v1.
-- Auto-update endpoint URL — not in `tauri.conf.json` yet; add before release.
-- App icons — using Tauri defaults; replace before shipping.
-- Microphone consent registry read — stubbed to always return `true`; real read
-  of `HKCU\…\CapabilityAccessManager\ConsentStore\microphone` is still open.
-- ts-rs auto-generation — hand-mirrored TypeScript types in `src/lib/types.ts`
-  instead, to avoid a codegen step. Update both when DTOs change.
+- **Audio capture path on Windows.** Pick one of the three options listed in
+  Milestone 1 before any further work; the choice cascades into AEC and STT
+  threading.
+- **AEC engine.** WebRTC AEC3 has no first-class JS binding; either compile
+  the C++ to Wasm or fall back to `getUserMedia({audio:{echoCancellation:true}})`
+  Chromium-built-in AEC. The latter is "free" but loses the karaoke ERLE
+  guarantee.
+- **STT in main vs. worker.** Websocket pings + ~16kbps audio per stream is
+  light; running both Azure clients in main is fine. Move to a worker thread
+  if event-loop jitter starts impacting UI responsiveness.
+- **Installer size.** Electron's ~80 MB baseline blows past the original
+  <20 MB target. Either accept the size, swap to a smaller shell (Wails,
+  Neutralino) before shipping, or revisit the cross-platform requirement.
+- **Snowflake sync schema.** Same status as before — feature-flagged off.
+- **App icons.** Using Electron defaults; replace before shipping.
+- **Microphone consent registry read on Windows.** `systemPreferences.getMediaAccessStatus`
+  covers most cases; revisit if testers report false positives.
+- **DTO codegen.** Hand-mirrored between `electron/dto.ts` and
+  `src/lib/types.ts`. Update both when DTOs change.

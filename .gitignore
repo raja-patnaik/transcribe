@@ -1,13 +1,8 @@
-# --- Rust / Cargo ---
-/target/
-src-tauri/target/
-**/*.rs.bk
-*.pdb
-
 # --- Node / pnpm / Vite ---
 node_modules/
 dist/
 dist-ssr/
+dist-electron/
 .vite/
 .vite-cache/
 *.local
@@ -15,14 +10,9 @@ dist-ssr/
 # TypeScript incremental build info
 *.tsbuildinfo
 
-# --- Tauri ---
-# Auto-generated schemas and capabilities manifests
-src-tauri/gen/
-# Bundler side-effects on Windows
-src-tauri/WixTools/
-src-tauri/WebView2Loader.dll
-# Bundled installers land here (already under /target, but call it out)
-src-tauri/target/release/bundle/
+# --- Electron ---
+release/
+out/
 
 # --- Secrets / env ---
 .env

@@ -7,7 +7,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { StatusBar } from './components/StatusBar';
 import { PostRecordingSpeakerDialog } from './components/PostRecordingSpeakerDialog';
 
-import { useTauriEvent } from './hooks/useTauriEvent';
+import { useAppEvent } from './hooks/useAppEvent';
 import { useSessionStore } from './stores/session';
 import { useTranscriptStore } from './stores/transcript';
 import { useSettingsStore } from './stores/settings';
@@ -48,7 +48,7 @@ export default function App() {
     })();
   }, [sessionRefresh, settingsLoad]);
 
-  useTauriEvent<PartialEvent>('transcript-partial', (p) => {
+  useAppEvent<PartialEvent>('transcript-partial', (p) => {
     setPartial(p.stream, {
       id: `partial-${p.stream}`,
       stream: p.stream,
@@ -60,7 +60,7 @@ export default function App() {
     });
   });
 
-  useTauriEvent<FinalEvent>('transcript-final', (p) => {
+  useAppEvent<FinalEvent>('transcript-final', (p) => {
     addFinal({
       id: p.id,
       stream: p.stream,
@@ -73,11 +73,11 @@ export default function App() {
     clearPartial(p.stream);
   });
 
-  useTauriEvent<RenameEvent>('transcript-speaker-rename', (p) => {
+  useAppEvent<RenameEvent>('transcript-speaker-rename', (p) => {
     renameSpeaker(p.old, p.new);
   });
 
-  useTauriEvent<SessionStartedEvent>('session-started', (p) => {
+  useAppEvent<SessionStartedEvent>('session-started', (p) => {
     useSessionStore.setState({
       state: 'recording',
       sessionId: p.session_id,
@@ -88,7 +88,7 @@ export default function App() {
     setTab('live');
   });
 
-  useTauriEvent<SessionEndedEvent>('session-ended', (p) => {
+  useAppEvent<SessionEndedEvent>('session-ended', (p) => {
     const lines = useTranscriptStore.getState().lines;
     const uniqueSpeakers = Array.from(new Set(lines.map((l) => l.speaker)));
     useSessionStore.setState({
@@ -104,12 +104,12 @@ export default function App() {
     }
   });
 
-  useTauriEvent<SessionErrorEvent>('session-error', (p) => {
+  useAppEvent<SessionErrorEvent>('session-error', (p) => {
     setToast(p.message);
     window.setTimeout(() => setToast(null), 6000);
   });
 
-  useTauriEvent<{ message: string }>('capture-error', (p) => {
+  useAppEvent<{ message: string }>('capture-error', (p) => {
     setToast(`Audio capture error: ${p.message}`);
     window.setTimeout(() => setToast(null), 6000);
   });

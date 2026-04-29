@@ -2,7 +2,8 @@
 
 A Windows desktop app that captures mic + system audio (loopback) separately, applies
 echo cancellation, streams both to Azure Speech, and produces a merged diarized
-transcript. Tauri v2 shell — Rust backend, React/TypeScript frontend.
+transcript. Electron shell — Node.js (TypeScript) main process, React/TypeScript
+renderer.
 
 The authoritative spec lives in `SPEC.md`. When in doubt, read it; the implementation
 should match it exactly. Progress tracking lives in `tracker.md` — update it as work
@@ -12,70 +13,79 @@ lands.
 
 ```
 meeting-transcribe/
-├── Cargo.toml              # workspace (just src-tauri for now)
-├── package.json            # frontend deps + tauri CLI
+├── package.json            # frontend + Electron deps, scripts, electron-builder config
 ├── SPEC.md                 # full technical spec (source of truth)
 ├── tracker.md              # progress tracker — update as work completes
-├── src-tauri/              # Rust backend (Tauri host)
-│   ├── Cargo.toml
-│   ├── tauri.conf.json
-│   ├── build.rs
-│   └── src/
-│       ├── main.rs         # Tauri entry + command registration
-│       ├── lib.rs          # module exports
-│       ├── commands.rs     # #[tauri::command] functions — only surface to JS
-│       ├── config.rs       # settings.json load/save
-│       ├── error.rs        # AppError enum
-│       ├── dto.rs          # ts-rs-exported DTOs shared with frontend
-│       ├── secrets.rs      # Windows credential manager
-│       ├── telemetry.rs    # tracing setup
-│       ├── audio/          # capture + AEC + resampling
-│       ├── stt/            # Azure Speech websocket client, provider trait
-│       ├── session/        # lifecycle state machine + transcript aggregator
-│       └── storage/        # rusqlite wrapper + schema
-└── src/                    # React frontend (Vite)
+├── electron/               # Electron main process, preload, IPC handlers
+│   ├── tsconfig.json
+│   ├── main.ts             # BrowserWindow + lifecycle
+│   ├── preload.ts          # contextBridge -> window.api
+│   ├── events.ts           # broadcast() helper + AppEvent union
+│   ├── paths.ts            # %APPDATA% / data dir helpers
+│   ├── dto.ts              # shared DTO types (mirrors src/lib/types.ts)
+│   └── ipc/
+│       ├── index.ts        # ipcMain.handle registration
+│       ├── session.ts      # SessionManager (state machine; audio pipeline TODO)
+│       ├── storage.ts      # better-sqlite3 wrapper
+│       ├── settings.ts     # settings.json load/save
+│       ├── secrets.ts      # Electron safeStorage for Azure creds
+│       └── exports.ts      # txt/md/json/srt/vtt rendering
+└── src/                    # React renderer (Vite)
     ├── App.tsx
     ├── components/         # TranscriptView, RecordButton, StatusBar, dialogs
     ├── stores/             # zustand stores (session, transcript, settings)
-    ├── hooks/              # useTauriEvent, useRecording
-    ├── lib/                # api.ts (command wrappers), types.ts, format.ts
+    ├── hooks/              # useAppEvent (IPC event subscription)
+    ├── lib/                # api.ts (window.api wrapper), types.ts, format.ts,
+    │                       # electron.d.ts (window.api typing)
     └── pages/              # LivePage, HistoryPage, SettingsPage
 ```
 
 ## Architecture at a glance
 
-Audio capture is two parallel cpal streams (mic + system loopback). Both feed a
-dedicated AEC thread running WebRTC AEC3 at 10ms cadence. The AEC thread produces
-cleaned mic frames and passes reference frames through. Two tokio tasks then stream
-each to Azure Speech — mic without diarization (labeled "You"), reference with
-diarization (labeled Guest-N). A transcript aggregator merges events by monotonic
-offset and emits Tauri events to the webview.
+**Renderer** (Chromium): React UI with three pages and three zustand stores.
+Talks to the main process exclusively through `window.api.invoke(cmd, args)` and
+`window.api.on(event, handler)`, both exposed by `electron/preload.ts` via
+`contextBridge`. The renderer never touches Node APIs directly.
+
+**Main** (Node.js): owns SQLite, settings, secrets, exports, and the session
+lifecycle. Each IPC command is registered in `electron/ipc/index.ts` and
+delegates to a module in `electron/ipc/`. `BrowserWindow.webContents.send` is
+the path for transcript/session events going the other way (see
+`electron/events.ts`).
 
 ```
-cpal mic ──┐
-           ├─▶ AEC thread ──▶ cleaned mic ──▶ Azure STT (mic)    ─┐
-cpal lb ──┘                └─▶ ref passthru ──▶ Azure STT (ref)  ─┼─▶ aggregator ──▶ Tauri events + SQLite
-                                                                  ─┘
+renderer (React) ──ipc.invoke──▶ main process ──▶ SQLite / settings / safeStorage
+       ▲                                │
+       └────── webContents.send ◀───────┘   (transcript-partial / -final / session-* / etc.)
 ```
 
-See `SPEC.md` §4 for the full diagram and §6 for per-module contracts.
+The audio capture + AEC + Azure STT pipeline is **not yet implemented** for
+Electron. See `tracker.md` for the current state and the TODO comment in
+`electron/ipc/session.ts` for the rough plan (renderer-side `getUserMedia` /
+`getDisplayMedia` + worker-based AEC, or a native node addon, or a Rust
+sidecar).
 
 ## Important conventions
 
-- **Windows-only.** Do not add `#[cfg(unix)]` branches or try to abstract for
+- **Windows-only.** Do not add platform-fork branches or try to abstract for
   portability. The spec explicitly calls this out as a non-goal.
-- **Never panic in the recording path.** Use `Result` everywhere. Background
-  threads use `catch_unwind` and transition to an Error state rather than
-  crashing the process.
+- **Never crash the renderer or main from the recording path.** Background
+  work goes through Promises with proper rejection paths; IPC handlers in
+  `electron/ipc/index.ts` re-throw as `Error` so the renderer surface is
+  consistent.
 - **No audio ever hits disk** (except the hidden debug-audio dev toggle, which
-  auto-prunes after 7 days). Transcripts only.
-- **Credentials live in Windows Credential Manager**, never in `settings.json`
-  or any checked-in config.
-- **DTOs are auto-generated via `ts-rs`.** When you change a `#[derive(TS)]`
-  struct in Rust, re-run `cargo test --package meeting-transcribe-app` (or
-  whatever the ts-rs export test is called) so `src/lib/types.ts` regenerates.
-- **Tauri commands only return `Result<T, String>`** — AppError → `.to_string()`
-  at the command boundary. The frontend surfaces these as toasts.
+  auto-prunes after 7 days).
+- **Credentials live in OS-level encrypted storage** (Electron `safeStorage`
+  → DPAPI on Windows / Keychain on macOS), never in `settings.json` or any
+  checked-in config.
+- **Renderer security:** `contextIsolation: true`, `nodeIntegration: false`.
+  All capabilities go through the explicit `window.api` surface in the
+  preload. Don't disable these flags.
+- **DTO types are hand-mirrored** in `electron/dto.ts` and `src/lib/types.ts`.
+  When you change one, change the other.
+- **IPC commands return plain values or throw.** The handler wrapper in
+  `electron/ipc/index.ts` converts thrown errors to `Error("…")` for the
+  renderer; the frontend surfaces these as toasts.
 - **No Windows path separators in Bash.** The shell here is MinGW bash on
   Windows; always use forward slashes and `/dev/null` when writing Bash
   commands in this session.
@@ -92,40 +102,45 @@ independently demonstrable and gated on a concrete success criterion:
 5. Polished frontend — someone unfamiliar can record end-to-end
 6. Release hardening — signed installer, auto-update, QA pass
 
-Update `tracker.md` as each milestone lands.
+Storage, settings, secrets, exports, and the IPC surface from the original
+Rust port are already in place on the Electron side. Audio + AEC + STT are
+the open work — see `tracker.md`.
 
 ## Building and running
 
 ```bash
-pnpm install                # install frontend deps + Tauri CLI
-pnpm tauri dev              # dev run (hot-reload frontend, cargo-watch backend)
-pnpm tauri build            # MSI + NSIS installers in src-tauri/target/release/bundle/
-cargo test --manifest-path src-tauri/Cargo.toml
+pnpm install                # install deps
+pnpm dev                    # vite + electron with hot-reload (vite-plugin-electron)
+pnpm build                  # type-check + vite build (renderer only)
+pnpm package                # electron-builder → release/ (NSIS + MSI on Windows)
 ```
 
-The karaoke integration test needs `tests/fixtures/reference.wav` and
-`tests/fixtures/mixed.wav` — see SPEC §11.2. These are checked in once they
-exist; until then the test is `#[ignore]`.
+The karaoke integration test fixtures live at `tests/fixtures/reference.wav`
+and `tests/fixtures/mixed.wav` — see SPEC §11.2. They're checked in once
+recorded; the test harness will be added when the AEC pipeline lands.
 
-## Gotchas (from SPEC §15)
+## Gotchas
 
-- cpal loopback fails on some Realtek drivers — fall back to the `wasapi` crate
-  with explicit `initialize_capture(loopback=true)`. Detect via
-  `BuildStreamError` variants; log which path was taken.
-- Windows "let apps access your microphone" privacy toggle manifests as an
-  opaque cpal error. Detect on startup and show an actionable message.
-- Azure diarization speaker IDs are session-stable but not cross-session.
+- **`better-sqlite3` is a native module.** It needs to be rebuilt against the
+  Electron ABI. `electron-builder` does this automatically during packaging,
+  and the Vite config marks it as `external` so it isn't bundled. For dev,
+  run `pnpm rebuild better-sqlite3` if you see `NODE_MODULE_VERSION` errors.
+- **Microphone privacy toggle** on Windows manifests as `getMediaAccessStatus`
+  returning `'denied'`. Check on startup and show an actionable message.
+- **`safeStorage.isEncryptionAvailable()` can be `false`** on Linux without a
+  configured keyring (e.g. headless CI). The secrets module currently throws
+  in that case; revisit if we ever support Linux.
+- **Azure diarization speaker IDs are session-stable but not cross-session.**
   Persist them as-is alongside the rename mapping; don't try to reconcile.
-- Partial results from Azure can arrive every ~100ms — debounce to 200ms
-  max UI update rate per stream.
-- Clock drift between mic and render clocks is typically fine for v1. Ship
-  without drift compensation; revisit in v1.1 if ERLE degrades on long
-  sessions.
+- **Partial results from Azure** can arrive every ~100ms — debounce to 200ms
+  max UI update rate per stream when wiring STT events.
 
 ## Where to look
 
 - Module-level contracts: `SPEC.md` §6
-- Tauri command surface: `SPEC.md` §7
-- DTO schemas: `SPEC.md` §16
-- Error taxonomy: `SPEC.md` §10
+- IPC command surface: `SPEC.md` §7 (commands map 1:1 to the original Tauri
+  commands; handlers live in `electron/ipc/index.ts`)
+- DTO schemas: `SPEC.md` §16, `electron/dto.ts`, `src/lib/types.ts`
+- Error taxonomy: `SPEC.md` §10 (the Rust `AppError` enum no longer exists;
+  the JS/TS port throws `Error` with the same categories conveyed in the message)
 - Out-of-scope deferrals: `SPEC.md` §17 (don't implement these without a new spec)
