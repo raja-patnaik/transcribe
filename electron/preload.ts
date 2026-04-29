@@ -16,9 +16,11 @@ const COMMANDS = [
   'has_azure_credentials',
   'get_settings',
   'update_settings',
-  'get_metrics',
   'check_microphone_permission',
   'request_microphone_permission',
+  'get_azure_token',
+  'list_audio_sources',
+  'append_transcript_line',
 ] as const;
 
 type Command = (typeof COMMANDS)[number];

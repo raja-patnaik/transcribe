@@ -1,46 +1,26 @@
-import { useEffect, useState } from 'react';
-import { api } from '../lib/api';
-import type { LiveMetricsDto } from '../lib/types';
+import { useMetricsStore } from '../stores/metrics';
 import { useSettingsStore } from '../stores/settings';
-import { useSessionStore } from '../stores/session';
 
 export function StatusBar() {
-  const [metrics, setMetrics] = useState<LiveMetricsDto | null>(null);
-  const state = useSessionStore((s) => s.state);
+  const micConnected = useMetricsStore((s) => s.micConnected);
+  const refConnected = useMetricsStore((s) => s.refConnected);
+  const micLevelDb = useMetricsStore((s) => s.micLevelDb);
+  const refLevelDb = useMetricsStore((s) => s.refLevelDb);
+  const erleDb = useMetricsStore((s) => s.erleDb);
+  const frameDropsMic = useMetricsStore((s) => s.frameDropsMic);
+  const frameDropsRef = useMetricsStore((s) => s.frameDropsRef);
   const devMode = useSettingsStore((s) => s.settings?.dev_mode ?? false);
-
-  useEffect(() => {
-    if (state === 'idle') {
-      setMetrics(null);
-      return;
-    }
-    let cancelled = false;
-    const tick = async () => {
-      try {
-        const m = await api.getMetrics();
-        if (!cancelled) setMetrics(m);
-      } catch {
-        /* transient */
-      }
-    };
-    tick();
-    const id = window.setInterval(tick, 1000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
-    };
-  }, [state]);
 
   return (
     <div className="h-8 border-t border-neutral-800 px-3 flex items-center gap-4 text-xs text-neutral-400">
-      <StatusDot connected={metrics?.stt_mic_connected ?? false} label="mic stt" />
-      <StatusDot connected={metrics?.stt_ref_connected ?? false} label="ref stt" />
-      <VuMeter db={metrics?.audio_level_mic_db ?? -60} label="mic" />
-      <VuMeter db={metrics?.audio_level_ref_db ?? -60} label="ref" />
-      {devMode && metrics && (
+      <StatusDot connected={micConnected} label="mic stt" />
+      <StatusDot connected={refConnected} label="ref stt" />
+      <VuMeter db={micLevelDb} label="mic" />
+      <VuMeter db={refLevelDb} label="ref" />
+      {devMode && (
         <div className="ml-auto flex items-center gap-3 font-mono">
-          <span>ERLE {metrics.erle_db.toFixed(1)} dB</span>
-          <span>drops {metrics.frame_drops_mic}/{metrics.frame_drops_ref}</span>
+          <span>ERLE {erleDb.toFixed(1)} dB</span>
+          <span>drops {frameDropsMic}/{frameDropsRef}</span>
         </div>
       )}
     </div>

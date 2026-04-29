@@ -1,6 +1,7 @@
 import type {
+  AudioSourceDto,
+  AzureTokenDto,
   ExportFormat,
-  LiveMetricsDto,
   SessionStateDto,
   SessionSummaryDto,
   SettingsDto,
@@ -29,7 +30,10 @@ export const api = {
   hasAzureCredentials: () => invoke<boolean>('has_azure_credentials'),
   getSettings: () => invoke<SettingsDto>('get_settings'),
   updateSettings: (patch: SettingsPatchDto) => invoke<void>('update_settings', { patch }),
-  getMetrics: () => invoke<LiveMetricsDto>('get_metrics'),
   checkMicrophonePermission: () => invoke<boolean>('check_microphone_permission'),
   requestMicrophonePermission: () => invoke<boolean>('request_microphone_permission'),
+  getAzureToken: () => invoke<AzureTokenDto>('get_azure_token'),
+  listAudioSources: () => invoke<AudioSourceDto[]>('list_audio_sources'),
+  appendTranscriptLine: (line: TranscriptLineDto) =>
+    invoke<void>('append_transcript_line', { line }),
 };

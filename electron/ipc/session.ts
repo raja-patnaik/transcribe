@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { broadcast } from '../events.js';
-import type { LiveMetricsDto, SessionState, SessionStateDto } from '../dto.js';
+import type { SessionState, SessionStateDto } from '../dto.js';
 import * as storage from './storage.js';
 
 interface ActiveSession {
@@ -36,14 +36,6 @@ export class SessionManager {
     this.state = 'recording';
 
     broadcast('session-started', { session_id: id, started_at: startedAt, title });
-
-    // SPEC-TODO: launch audio capture (mic + loopback), AEC pipeline, and Azure STT
-    // websocket clients here. The Tauri/Rust pipeline (cpal + WebRTC AEC3 +
-    // tokio-tungstenite) does not port directly to Node.js. Options for this
-    // milestone: (1) navigator.mediaDevices.getUserMedia / getDisplayMedia in the
-    // renderer plus a worker for AEC, (2) a native node addon (naudiodon /
-    // node-portaudio), or (3) ship a Rust sidecar binary spawned by Electron.
-    // Until then, sessions persist with no transcript lines.
 
     return id;
   }
@@ -87,21 +79,6 @@ export class SessionManager {
   async renameSpeaker(sessionId: string, from: string, to: string): Promise<void> {
     storage.renameSpeaker(sessionId, from, to);
     broadcast('transcript-speaker-rename', { old: from, new: to });
-  }
-
-  metrics(): LiveMetricsDto {
-    return {
-      erle_db: 0,
-      frame_drops_mic: 0,
-      frame_drops_ref: 0,
-      qpc_drift_ms: 0,
-      stt_mic_connected: false,
-      stt_ref_connected: false,
-      stt_mic_latency_ms: 0,
-      stt_ref_latency_ms: 0,
-      audio_level_mic_db: -120,
-      audio_level_ref_db: -120,
-    };
   }
 }
 

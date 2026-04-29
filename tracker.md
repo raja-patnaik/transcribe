@@ -36,45 +36,49 @@ as work lands. Keep entries terse — this is a ledger, not a log.
 
 ## Milestone 1 — Audio capture skeleton (Electron)
 
-- ⬜ Pick the capture path. Options:
-     1. Renderer-side `navigator.mediaDevices.getUserMedia({audio:true})` for
-        the mic + `getDisplayMedia({audio:true})` for system audio. Pure JS;
-        loopback support varies by Windows driver.
-     2. Native node addon (`naudiodon` / `node-portaudio`) running in main or
-        a worker thread.
-     3. Rust sidecar binary spawned by Electron (reuses the cpal/wasapi work
-        from the Tauri port).
-- ⬜ `audio/types.ts` — `AudioChunk`, `AudioFormat`, `StreamKind`,
-     `ProcessedFrame`
-- ⬜ `audio/capture.ts` — start/stop both streams, emit `capture-error` on
-     failure, drop-count metric (warn every 50 drops)
-- ⬜ Manual verification: run app, confirm both streams show RMS activity in
-     logs
+- ✅ Capture path chosen: renderer-side `getUserMedia` + Electron
+     `desktopCapturer` for system audio. No native deps.
+- ✅ `electron/ipc/audio-sources.ts` — `list_audio_sources` IPC wrapping
+     `desktopCapturer.getSources({types:['screen']})`
+- ✅ `src/audio/capture.ts` — `openMicStream()` (mic) +
+     `openSystemStream()` (loopback via `chromeMediaSource: 'desktop'`)
+- 🟡 Capture-error toast — currently surfaces via thrown errors from
+     `getUserMedia`; not yet bridged to a `capture-error` event
+- ⬜ Drop-count metric (warn every 50 drops) — wired in store but worklet
+     doesn't currently report drops; revisit when AEC backpressure matters
+- ⬜ Manual verification on Windows: confirm both streams show RMS activity
 
 ## Milestone 2 — AEC pipeline + resampling (Electron)
 
-- ⬜ Resampler (48k ↔ 16k) — likely via `AudioWorklet` + a Wasm resampler if
-     in renderer, or a native binding if in main
-- ⬜ AEC engine — WebRTC AEC3 via `@webrtc-aec3` Wasm binding or equivalent;
-     dedicated worker/thread, 10ms cadence, render-then-capture ordering
-- ⬜ ERLE metric exposed via `get_metrics`; warn if < 6 dB for > 10s
-- ⬜ `tests/fixtures/reference.wav` + `mixed.wav` — need to be recorded and
-     checked in
-- ⬜ Karaoke integration test at `tests/integration/karaoke.test.ts`
-- ⬜ ERLE ≥ 15 dB gate actually passing
+- ✅ Resampler (48k → 16k) — `public/aec-worklet.js`, simple averaging
+     decimation with anti-alias-by-decimation. Good enough for STT; revisit
+     if the karaoke ERLE measurement suffers.
+- 🟡 AEC engine — **passthrough placeholder** in `public/aec-worklet.js`.
+     `cleanedMic = mic`, `erleDb = 0`. To enable real AEC: instantiate a
+     wasm AEC3 (e.g. webrtc-audio-processing wasm build) inside the worklet
+     and replace the `processed = source` line.
+- ✅ Metrics surface — `useMetricsStore` exposes `erleDb`, RMS levels,
+     STT-connected booleans; `StatusBar` reads it directly (no IPC poll)
+- ⬜ `tests/fixtures/reference.wav` + `mixed.wav` — still TBD
+- ⬜ Karaoke integration test
+- ⬜ ERLE ≥ 15 dB gate actually passing (blocked on real AEC engine)
 
 ## Milestone 3 — Azure STT (Electron)
 
-- ⬜ `stt/provider.ts` — `SttProvider` interface, `SttStream` handle with
-     `audioTx`, `eventsRx`, `shutdown` signal
-- ⬜ `stt/types.ts` — `StreamConfig`, `SpeakerId`, `TranscriptEvent`,
-     permissive `parseGuest` for Azure label variants
-- ⬜ `stt/azure.ts` — `AzureSttProvider` over `ws`, token fetcher with
-     9-minute cache, universal websocket v2 endpoint, `speech.config` JSON
-     prefix, binary audio frames with `Path:audio` /
-     `Content-Type:audio/x-wav` header, `speech.hypothesis` + `speech.phrase`
-     parsing, diarization via `speech.context` JSON
-- ⬜ Reconnect-with-buffer — up to 3s of audio held across disconnects
+- ✅ `src/audio/stt.ts` — `SpeechRecognizer` for mic, `ConversationTranscriber`
+     with anonymous diarization for ref. Built on the official
+     `microsoft-cognitiveservices-speech-sdk` (renderer side); push streams fed
+     16 kHz Int16 mono PCM from the worklet. `recognizing` → partial,
+     `recognized` / `transcribed` → final.
+- ✅ `electron/ipc/azure-token.ts` — exchanges the safeStorage subscription
+     key for a 9-min token via `https://{region}.api.cognitive.microsoft.com/sts/v1.0/issueToken`,
+     cached in main; renderer never sees the long-lived key.
+- ✅ Final lines persist via the new `append_transcript_line` IPC →
+     `storage.insertLine`.
+- 🟡 Diarization — using `ConversationTranscriber` with anonymous speaker IDs
+     mapped to `Guest-N`; needs live verification against real Azure.
+- ⬜ Reconnect-with-buffer — relying on the SDK's built-in reconnect; revisit
+     if disconnects drop audio.
 - ⬜ End-to-end test against a real Azure subscription (needs credentials)
 
 ## Milestone 4 — Session lifecycle + storage
@@ -86,16 +90,18 @@ as work lands. Keep entries terse — this is a ledger, not a log.
 - ✅ `electron/ipc/session.ts` — state machine
      (`Idle`/`Starting`/`Recording`/`Paused`/`Stopping`),
      `start`/`stop`/`pause`/`resume` plumbed through to storage and event
-     broadcast. **Audio + AEC + STT not wired yet — sessions persist but
-     produce no transcript lines.**
-- ✅ All 17 IPC handlers from SPEC §7 in `electron/ipc/index.ts`, registered
-     in main on `app.whenReady()`
-- ✅ `electron/dto.ts` mirrors `src/lib/types.ts`
-- ✅ Session aggregator — there is no separate Rust-style aggregator; the
-     STT clients (when wired) will push events directly to `broadcast()` in
-     `electron/events.ts`, which calls `webContents.send`
+     broadcast.
+- ✅ Renderer-side orchestration: `useSessionStore` action `start()` calls
+     `start_session` IPC, fetches an Azure token, opens both MediaStreams,
+     spins up the worklet pipeline + STT clients. `stop()` is the inverse.
+     Pause/resume mute the worklet without tearing down STT.
+- ✅ Updated IPC surface (Tauri's 17 + 3 new): `get_azure_token`,
+     `list_audio_sources`, `append_transcript_line`. Dead `get_metrics`
+     removed (renderer owns metrics now).
+- ✅ `electron/dto.ts` mirrors `src/lib/types.ts` (incl. `AudioSourceDto`,
+     `AzureTokenDto`)
 - ⬜ End-to-end: start → stop → history → transcript detail round-trip on real
-     hardware (blocked on Milestones 1–3)
+     hardware
 - 🟡 Speaker rename UI flow — frontend wired, backend persists; round-trip
      untested without real transcripts
 

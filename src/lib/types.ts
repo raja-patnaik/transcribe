@@ -57,6 +57,16 @@ export interface LiveMetricsDto {
 
 export type ExportFormat = 'txt' | 'md' | 'json' | 'srt' | 'vtt';
 
+export interface AudioSourceDto {
+  id: string;
+  name: string;
+}
+
+export interface AzureTokenDto {
+  token: string;
+  region: string;
+}
+
 export interface TranscriptLine {
   id: string;
   stream: StreamKind;

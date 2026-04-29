@@ -12,12 +12,9 @@ import { useSessionStore } from './stores/session';
 import { useTranscriptStore } from './stores/transcript';
 import { useSettingsStore } from './stores/settings';
 import type {
-  FinalEvent,
-  PartialEvent,
   RenameEvent,
   SessionEndedEvent,
   SessionErrorEvent,
-  SessionStartedEvent,
 } from './lib/types';
 
 type Tab = 'live' | 'history' | 'settings';
@@ -30,13 +27,11 @@ export default function App() {
     speakers: string[];
   } | null>(null);
 
-  const setPartial = useTranscriptStore((s) => s.setPartial);
-  const addFinal = useTranscriptStore((s) => s.addFinal);
-  const clearPartial = useTranscriptStore((s) => s.clearPartial);
   const renameSpeaker = useTranscriptStore((s) => s.renameSpeaker);
 
   const sessionRefresh = useSessionStore((s) => s.refresh);
   const settingsLoad = useSettingsStore((s) => s.load);
+  const sessionState = useSessionStore((s) => s.state);
 
   useEffect(() => {
     (async () => {
@@ -48,44 +43,12 @@ export default function App() {
     })();
   }, [sessionRefresh, settingsLoad]);
 
-  useAppEvent<PartialEvent>('transcript-partial', (p) => {
-    setPartial(p.stream, {
-      id: `partial-${p.stream}`,
-      stream: p.stream,
-      speaker: p.speaker,
-      text: p.text,
-      offsetMs: p.offset_ms,
-      confidence: null,
-      isPartial: true,
-    });
-  });
-
-  useAppEvent<FinalEvent>('transcript-final', (p) => {
-    addFinal({
-      id: p.id,
-      stream: p.stream,
-      speaker: p.speaker,
-      text: p.text,
-      offsetMs: p.offset_ms,
-      confidence: p.confidence,
-      isPartial: false,
-    });
-    clearPartial(p.stream);
-  });
+  useEffect(() => {
+    if (sessionState === 'recording') setTab('live');
+  }, [sessionState]);
 
   useAppEvent<RenameEvent>('transcript-speaker-rename', (p) => {
     renameSpeaker(p.old, p.new);
-  });
-
-  useAppEvent<SessionStartedEvent>('session-started', (p) => {
-    useSessionStore.setState({
-      state: 'recording',
-      sessionId: p.session_id,
-      startedAt: p.started_at,
-      title: p.title,
-    });
-    useTranscriptStore.getState().clear();
-    setTab('live');
   });
 
   useAppEvent<SessionEndedEvent>('session-ended', (p) => {

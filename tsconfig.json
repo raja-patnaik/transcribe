@@ -23,8 +23,5 @@
     }
   },
   "include": ["src"],
-  "references": [
-    { "path": "./tsconfig.node.json" },
-    { "path": "./electron/tsconfig.json" }
-  ]
+  "references": [{ "path": "./tsconfig.node.json" }]
 }

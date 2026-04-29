@@ -1,5 +1,7 @@
 import { ipcMain, systemPreferences } from 'electron';
 import type {
+  AudioSourceDto,
+  AzureTokenDto,
   ExportFormat,
   SessionStateDto,
   SessionSummaryDto,
@@ -11,6 +13,9 @@ import * as secrets from './secrets.js';
 import * as storage from './storage.js';
 import { exportTranscript } from './exports.js';
 import { session } from './session.js';
+import { listAudioSources } from './audio-sources.js';
+import { getAzureToken, clearTokenCache } from './azure-token.js';
+import { appendTranscriptLine } from './transcripts.js';
 
 type Handler = (args: any) => Promise<unknown> | unknown;
 
@@ -76,17 +81,24 @@ const handlers: Record<string, Handler> = {
 
   set_azure_credentials: (args: { key: string; region: string }) => {
     secrets.setAzureCredentials(args.key, args.region);
+    clearTokenCache();
   },
 
   has_azure_credentials: () => secrets.hasAzureCredentials(),
+
+  get_azure_token: async (): Promise<AzureTokenDto> => getAzureToken(),
+
+  list_audio_sources: async (): Promise<AudioSourceDto[]> => listAudioSources(),
+
+  append_transcript_line: (args: { line: TranscriptLineDto }) => {
+    appendTranscriptLine(args.line);
+  },
 
   get_settings: () => loadSettings(),
 
   update_settings: (args: { patch: SettingsPatchDto }) => {
     applyPatch(args.patch);
   },
-
-  get_metrics: () => session.metrics(),
 
   check_microphone_permission: () => checkMicConsent(),
 
